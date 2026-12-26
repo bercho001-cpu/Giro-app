@@ -186,6 +186,12 @@ public sealed class SalesAndAgentFlowTests
         public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
         public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
         public DbSet<ProcessedEvent> ProcessedEvents => Set<ProcessedEvent>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+            modelBuilder.Entity<ProcessedEvent>().HasKey(e => e.EventId);
+        }
     }
 
     private sealed class PassThroughProtector : ISecretProtector
