@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Giro.Domain/Giro.Domain.csproj" />
+    <Project Path="src/Giro.Application/Giro.Application.csproj" />
+    <Project Path="src/Giro.Infrastructure/Giro.Infrastructure.csproj" />
+    <Project Path="src/Giro.Api/Giro.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Giro.Application.Tests/Giro.Application.Tests.csproj" />
+  </Folder>
+</Solution>

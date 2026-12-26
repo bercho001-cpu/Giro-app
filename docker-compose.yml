@@ -1,0 +1,62 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: giro-postgres
+    environment:
+      POSTGRES_DB: giro
+      POSTGRES_USER: giro
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-giro_dev_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - giro_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U giro -d giro"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    container_name: giro-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-giro}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-giro_dev_password}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - giro_rabbitmq:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: giro-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=giro;Username=giro;Password=${POSTGRES_PASSWORD:-giro_dev_password}
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: ${RABBITMQ_USER:-giro}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:-giro_dev_password}
+      Gemini__ApiKey: ${GEMINI_API_KEY:-}
+      Gemini__DefaultModel: ${GEMINI_DEFAULT_MODEL:-gemini-2.5-flash}
+      PublicBaseUrl: ${PUBLIC_BASE_URL:-http://localhost:8080}
+    ports:
+      - "8080:8080"
+
+volumes:
+  giro_pgdata:
+  giro_rabbitmq:
