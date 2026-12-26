@@ -190,6 +190,25 @@ public sealed class SalesAndAgentFlowTests
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+
+            modelBuilder.Entity<SaleOrder>(builder =>
+            {
+                builder.HasMany(o => o.Items)
+                    .WithOne()
+                    .HasForeignKey(i => i.OrderId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                builder.HasMany(o => o.Bookings)
+                    .WithOne()
+                    .HasForeignKey(b => b.OrderId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                builder.HasMany(o => o.Payments)
+                    .WithOne()
+                    .HasForeignKey(p => p.OrderId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
             modelBuilder.Entity<ProcessedEvent>().HasKey(e => e.EventId);
         }
     }
