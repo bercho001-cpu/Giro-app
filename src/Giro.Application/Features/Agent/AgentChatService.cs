@@ -58,7 +58,7 @@ public sealed class AgentChatService(
             conversation.UpdateCustomer(request.CustomerName, request.CustomerEmail);
         }
 
-        conversation.AddMessage("user", request.Message.Trim());
+        db.ConversationMessages.Add(conversation.AddMessage("user", request.Message.Trim()));
         await db.SaveChangesAsync(ct);
 
         // Build conversation history for Gemini multi-turn context.
@@ -117,7 +117,7 @@ public sealed class AgentChatService(
                     paymentProvider = toolResult.TryGetProperty("payment_provider", out var provEl) ? provEl.GetString() : null;
                 }
 
-                conversation.AddMessage("tool", toolResult.GetRawText(), call.Name);
+                db.ConversationMessages.Add(conversation.AddMessage("tool", toolResult.GetRawText(), call.Name));
                 turns.Add(new AgentTurn(
                     "function",
                     FunctionResponseName: call.Name,
@@ -125,7 +125,7 @@ public sealed class AgentChatService(
             }
         }
 
-        conversation.AddMessage("model", finalReply);
+        db.ConversationMessages.Add(conversation.AddMessage("model", finalReply));
         await db.SaveChangesAsync(ct);
 
         return Result<AgentChatResponse>.Success(new AgentChatResponse(

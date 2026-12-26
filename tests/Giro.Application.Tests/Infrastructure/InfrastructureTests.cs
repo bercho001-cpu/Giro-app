@@ -41,6 +41,7 @@ public sealed class InfrastructureTests
             .Build();
 
         var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(config);
         services.AddLogging();
         services.AddInfrastructure(config);
 
@@ -74,6 +75,7 @@ public sealed class InfrastructureTests
             .Build();
 
         var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(config);
         services.AddLogging();
         services.AddInfrastructure(config);
 
@@ -95,6 +97,7 @@ public sealed class InfrastructureTests
             .Build();
 
         var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(config);
         services.AddLogging();
         services.AddInfrastructure(config);
 
