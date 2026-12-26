@@ -6,6 +6,7 @@ public sealed class RabbitMqOptions
 {
     public const string SectionName = "RabbitMq";
 
+    public string? Uri { get; set; }
     public string HostName { get; set; } = "localhost";
     public int Port { get; set; } = 5672;
     public string UserName { get; set; } = "giro";
@@ -36,14 +37,23 @@ public sealed class RabbitMqConnectionProvider(Microsoft.Extensions.Options.IOpt
             if (_connection is { IsOpen: true })
                 return _connection;
 
-            var factory = new ConnectionFactory
-            {
-                HostName = _options.HostName,
-                Port = _options.Port,
-                UserName = _options.UserName,
-                Password = _options.Password,
-                VirtualHost = _options.VirtualHost
-            };
+            var factory = !string.IsNullOrWhiteSpace(_options.Uri)
+                ? new ConnectionFactory
+                {
+                    Uri = new Uri(_options.Uri.Trim()),
+                    AutomaticRecoveryEnabled = true,
+                    RequestedHeartbeat = TimeSpan.FromSeconds(60)
+                }
+                : new ConnectionFactory
+                {
+                    HostName = _options.HostName,
+                    Port = _options.Port,
+                    UserName = _options.UserName,
+                    Password = _options.Password,
+                    VirtualHost = _options.VirtualHost,
+                    AutomaticRecoveryEnabled = true,
+                    RequestedHeartbeat = TimeSpan.FromSeconds(60)
+                };
 
             _connection = await factory.CreateConnectionAsync(cancellationToken);
             return _connection;

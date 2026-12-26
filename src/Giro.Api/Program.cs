@@ -8,6 +8,12 @@ using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
+if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_URLS")))
+{
+    var port = Environment.GetEnvironmentVariable("PORT") ?? "8080";
+    builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+}
+
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
@@ -25,15 +31,24 @@ var app = builder.Build();
 
 app.UseExceptionHandler();
 
-if (app.Environment.IsDevelopment())
+var enableApiDocs = app.Environment.IsDevelopment()
+    || app.Configuration.GetValue<bool>("Features:EnableApiDocs");
+
+if (enableApiDocs)
 {
     app.MapOpenApi();
     app.MapScalarApiReference(options =>
     {
         options.WithTitle("Giro — Event-Driven AI Sales & Booking API");
     });
+}
 
-    // Ensure PostgreSQL schema is ready in development/docker-compose startup.
+var autoEnsureDatabase = app.Environment.IsDevelopment()
+    || app.Configuration.GetValue<bool>("Database:AutoEnsureCreated");
+
+if (autoEnsureDatabase)
+{
+    // Ensure PostgreSQL schema is ready on startup (dev / fresh cloud DB).
     await EnsureDatabaseCreatedAsync(app);
 }
 
@@ -70,8 +85,8 @@ static async Task EnsureDatabaseCreatedAsync(WebApplication app)
         }
         catch (Exception ex) when (attempt < 5)
         {
-            logger.LogWarning(ex, "Database not ready yet (attempt {Attempt}/5); retrying in 2s...", attempt);
-            await Task.Delay(TimeSpan.FromSeconds(2));
+            logger.LogWarning(ex, "Database not ready yet (attempt {Attempt}/5); retrying in 3s...", attempt);
+            await Task.Delay(TimeSpan.FromSeconds(3));
         }
     }
 }

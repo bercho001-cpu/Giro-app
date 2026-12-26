@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: giro-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: Database__AutoEnsureCreated
+        value: "true"
+      - key: Features__EnableApiDocs
+        value: "true"
+      - key: RabbitMq__OutboxPollIntervalMs
+        value: "10000"
+      - key: DATABASE_URL
+        sync: false
+      - key: RABBITMQ_URL
+        sync: false
+      - key: Gemini__ApiKey
+        sync: false
+      - key: Gemini__DefaultModel
+        value: gemini-2.5-flash
+      - key: PublicBaseUrl
+        sync: false
