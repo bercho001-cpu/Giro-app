@@ -152,7 +152,7 @@ public sealed class MultiTenantRbacTests
             inviteHotel.Value.OneTimeToken, CancellationToken.None);
         var acceptedTours = await identity.AcceptInvitationAsync(
             "google-oauth2|emp1", "emp@giro.test", "Employee One",
-            inviteTours.Value.OneTimeToken, CancellationToken.None);
+            inviteTours.Value!.OneTimeToken, CancellationToken.None);
         Assert.True(acceptedHotel.IsSuccess && acceptedTours.IsSuccess);
 
         var empEnterprises = await identity.ListMyEnterprisesAsync("google-oauth2|emp1", CancellationToken.None);
