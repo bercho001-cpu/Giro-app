@@ -241,3 +241,5 @@ static async Task EnsureDatabaseCreatedAsync(WebApplication app)
         }
     }
 }
+
+public partial class Program { }

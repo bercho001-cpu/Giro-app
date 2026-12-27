@@ -1,0 +1,142 @@
+name: Live Auth0 Smoke Check
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+
+jobs:
+  auth0-smoke:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+
+    steps:
+      - name: Run live Auth0 + Render smoke checks
+        shell: bash
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL || 'https://giro-app-4fbc.onrender.com' }}
+          AUTH0_DOMAIN: ${{ vars.AUTH0_DOMAIN || 'dev-kxdjszlhkgow8i14.us.auth0.com' }}
+          AUTH0_AUDIENCE: ${{ vars.AUTH0_AUDIENCE || 'https://giro-api.giro.app' }}
+          AUTH0_CLIENT_ID: ${{ secrets.AUTH0_CLIENT_ID }}
+          AUTH0_CLIENT_SECRET: ${{ secrets.AUTH0_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          LOG="smoke-log.txt"
+          : > "$LOG"
+
+          log() {
+            echo "$1" | tee -a "$LOG"
+          }
+
+          log "=== Giro Live Auth0 Smoke Check ==="
+          log "API_BASE_URL: $API_BASE_URL"
+          log "AUTH0_DOMAIN: $AUTH0_DOMAIN"
+          log "AUTH0_AUDIENCE: $AUTH0_AUDIENCE"
+          log ""
+
+          # 1. Wait for Render deploy / free-tier cold start (/health == 200).
+          log "[1/6] Checking /health (waiting up to 3m for deploy/wake-up)..."
+          HEALTH_OK=0
+          for i in $(seq 1 18); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 "$API_BASE_URL/health" || echo "000")
+            if [ "$STATUS" = "200" ]; then
+              log "  PASS: /health returned 200 (attempt $i)"
+              HEALTH_OK=1
+              break
+            fi
+            log "  waiting... /health returned $STATUS (attempt $i/18)"
+            sleep 10
+          done
+          if [ "$HEALTH_OK" -ne 1 ]; then
+            log "  FAIL: /health did not return 200 within timeout."
+            exit 1
+          fi
+
+          # 2. Verify /api/me rejects unauthenticated requests.
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$API_BASE_URL/api/me")
+          if [ "$STATUS" != "401" ]; then
+            log "[2/6] FAIL: GET /api/me without token returned $STATUS (expected 401)"
+            exit 1
+          fi
+          log "[2/6] PASS: GET /api/me without token -> 401"
+
+          # 3. Verify /api/enterprises rejects unauthenticated requests.
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$API_BASE_URL/api/enterprises")
+          if [ "$STATUS" != "401" ]; then
+            log "[3/6] FAIL: GET /api/enterprises without token returned $STATUS (expected 401)"
+            exit 1
+          fi
+          log "[3/6] PASS: GET /api/enterprises without token -> 401"
+
+          # 4. Verify invalid JWT is rejected.
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer invalid.jwt.token" "$API_BASE_URL/api/me")
+          if [ "$STATUS" != "401" ]; then
+            log "[4/6] FAIL: GET /api/me with invalid JWT returned $STATUS (expected 401)"
+            exit 1
+          fi
+          log "[4/6] PASS: GET /api/me with invalid JWT -> 401"
+
+          # Check if Auth0 secrets are configured for the authenticated step.
+          if [ -z "$AUTH0_CLIENT_ID" ] || [ -z "$AUTH0_CLIENT_SECRET" ]; then
+            log ""
+            log "[5/6] SKIPPED: AUTH0_CLIENT_ID / AUTH0_CLIENT_SECRET GitHub secrets are not set yet."
+            log "Add them under Repo Settings -> Secrets and variables -> Actions to enable authenticated checks."
+            exit 0
+          fi
+
+          # 5. Request a real RS256 access token from Auth0 (never print the token).
+          log "[5/6] Requesting real access token from Auth0..."
+          TOKEN_RESPONSE=$(curl -sS -X POST "https://${AUTH0_DOMAIN}/oauth/token" \
+            -H "Content-Type: application/json" \
+            -d "$(jq -n \
+              --arg cid "$AUTH0_CLIENT_ID" \
+              --arg csec "$AUTH0_CLIENT_SECRET" \
+              --arg aud "$AUTH0_AUDIENCE" \
+              '{client_id: $cid, client_secret: $csec, audience: $aud, grant_type: "client_credentials"}')")
+
+          ACCESS_TOKEN=$(echo "$TOKEN_RESPONSE" | jq -r '.access_token // empty')
+          if [ -z "$ACCESS_TOKEN" ]; then
+            ERR=$(echo "$TOKEN_RESPONSE" | jq -r '"\(.error // "unknown"): \(.error_description // "no access_token returned")"')
+            log "  FAIL: Auth0 token request failed -> $ERR"
+            exit 1
+          fi
+          log "  PASS: Received real RS256 access token from Auth0."
+
+          # 6. Call secured endpoints with the real Auth0 token (validates live JWKS + audience + Neon DB).
+          ME_STATUS=$(curl -s -o /tmp/me.json -w "%{http_code}" \
+            -H "Authorization: Bearer $ACCESS_TOKEN" "$API_BASE_URL/api/me")
+          if [ "$ME_STATUS" != "200" ]; then
+            log "[6/6] FAIL: GET /api/me with real Auth0 token returned $ME_STATUS"
+            log "  Body: $(cat /tmp/me.json)"
+            exit 1
+          fi
+          log "[6/6] PASS: GET /api/me with real Auth0 token -> 200"
+
+          ENTS_STATUS=$(curl -s -o /tmp/ents.json -w "%{http_code}" \
+            -H "Authorization: Bearer $ACCESS_TOKEN" "$API_BASE_URL/api/me/enterprises")
+          if [ "$ENTS_STATUS" != "200" ]; then
+            log "[6/6] FAIL: GET /api/me/enterprises returned $ENTS_STATUS"
+            log "  Body: $(cat /tmp/ents.json)"
+            exit 1
+          fi
+          log "[6/6] PASS: GET /api/me/enterprises with real Auth0 token -> 200"
+
+          log ""
+          log "All live Auth0 smoke checks PASSED!"
+
+          {
+            echo "### Live Auth0 Smoke Check"
+            echo '```text'
+            cat "$LOG"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload smoke check log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-log
+          path: smoke-log.txt
+          retention-days: 30
