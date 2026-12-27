@@ -240,3 +240,63 @@ public sealed class ProcessedEventConfiguration : IEntityTypeConfiguration<Proce
         builder.Property(e => e.EventType).HasMaxLength(300).IsRequired();
     }
 }
+
+public sealed class AppUserConfiguration : IEntityTypeConfiguration<AppUser>
+{
+    public void Configure(EntityTypeBuilder<AppUser> builder)
+    {
+        builder.ToTable("app_users");
+        builder.HasKey(u => u.Id);
+        builder.Property(u => u.ExternalSubjectId).HasMaxLength(200).IsRequired();
+        builder.HasIndex(u => u.ExternalSubjectId).IsUnique();
+        builder.Property(u => u.Email).HasMaxLength(250).IsRequired();
+        builder.HasIndex(u => u.Email);
+        builder.Property(u => u.FullName).HasMaxLength(200).IsRequired();
+    }
+}
+
+public sealed class EnterpriseMembershipConfiguration : IEntityTypeConfiguration<EnterpriseMembership>
+{
+    public void Configure(EntityTypeBuilder<EnterpriseMembership> builder)
+    {
+        builder.ToTable("enterprise_memberships");
+        builder.HasKey(m => m.Id);
+        builder.HasIndex(m => new { m.EnterpriseId, m.UserId }).IsUnique();
+        builder.HasIndex(m => m.UserId);
+        builder.Property(m => m.Role).HasConversion<string>().HasMaxLength(40).IsRequired();
+        builder.Property(m => m.Status).HasConversion<string>().HasMaxLength(40).IsRequired();
+        builder.Property(m => m.OwnershipPercentage).HasPrecision(5, 2);
+        builder.Property(m => m.AdditionalPermissions).HasConversion<int>();
+        builder.Property(m => m.RevokedPermissions).HasConversion<int>();
+    }
+}
+
+public sealed class EnterpriseInvitationConfiguration : IEntityTypeConfiguration<EnterpriseInvitation>
+{
+    public void Configure(EntityTypeBuilder<EnterpriseInvitation> builder)
+    {
+        builder.ToTable("enterprise_invitations");
+        builder.HasKey(i => i.Id);
+        builder.Property(i => i.Email).HasMaxLength(250).IsRequired();
+        builder.Property(i => i.Role).HasConversion<string>().HasMaxLength(40).IsRequired();
+        builder.Property(i => i.OwnershipPercentage).HasPrecision(5, 2);
+        builder.Property(i => i.TokenHash).HasMaxLength(128).IsRequired();
+        builder.HasIndex(i => i.TokenHash).IsUnique();
+        builder.HasIndex(i => new { i.EnterpriseId, i.Email });
+    }
+}
+
+public sealed class EnterpriseVerificationConfiguration : IEntityTypeConfiguration<EnterpriseVerification>
+{
+    public void Configure(EntityTypeBuilder<EnterpriseVerification> builder)
+    {
+        builder.ToTable("enterprise_verifications");
+        builder.HasKey(v => v.Id);
+        builder.HasIndex(v => new { v.EnterpriseId, v.Status });
+        builder.Property(v => v.DocumentType).HasMaxLength(80).IsRequired();
+        builder.Property(v => v.DocumentNumberMasked).HasMaxLength(100).IsRequired();
+        builder.Property(v => v.DocumentFileUrl).HasMaxLength(1000).IsRequired();
+        builder.Property(v => v.Status).HasConversion<string>().HasMaxLength(40).IsRequired();
+        builder.Property(v => v.RejectionReason).HasMaxLength(1000);
+    }
+}

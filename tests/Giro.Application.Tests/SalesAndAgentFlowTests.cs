@@ -186,6 +186,10 @@ public sealed class SalesAndAgentFlowTests
         public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
         public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
         public DbSet<ProcessedEvent> ProcessedEvents => Set<ProcessedEvent>();
+        public DbSet<AppUser> AppUsers => Set<AppUser>();
+        public DbSet<EnterpriseMembership> EnterpriseMemberships => Set<EnterpriseMembership>();
+        public DbSet<EnterpriseInvitation> EnterpriseInvitations => Set<EnterpriseInvitation>();
+        public DbSet<EnterpriseVerification> EnterpriseVerifications => Set<EnterpriseVerification>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

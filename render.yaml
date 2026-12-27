@@ -25,3 +25,11 @@ services:
         value: gemini-2.5-flash
       - key: PublicBaseUrl
         sync: false
+      - key: Auth__Enabled
+        value: "false"
+      - key: Auth0__Domain
+        sync: false
+      - key: Auth0__Audience
+        sync: false
+      - key: Verification__RequireForProduction
+        value: "false"

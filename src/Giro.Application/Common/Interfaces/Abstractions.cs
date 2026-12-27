@@ -18,6 +18,10 @@ public interface IGiroDbContext
     DbSet<PaymentTransaction> PaymentTransactions { get; }
     DbSet<OutboxMessage> OutboxMessages { get; }
     DbSet<ProcessedEvent> ProcessedEvents { get; }
+    DbSet<AppUser> AppUsers { get; }
+    DbSet<EnterpriseMembership> EnterpriseMemberships { get; }
+    DbSet<EnterpriseInvitation> EnterpriseInvitations { get; }
+    DbSet<EnterpriseVerification> EnterpriseVerifications { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

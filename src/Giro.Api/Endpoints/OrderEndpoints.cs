@@ -1,3 +1,4 @@
+using Giro.Api.Security;
 using Giro.Application.Common.Interfaces;
 using Giro.Application.Features.Sales;
 using Giro.Domain.Enums;
@@ -90,6 +91,7 @@ public static class OrderEndpoints
                 payments = o.Payments.Select(p => new { p.Id, p.Provider, p.Status, p.ExternalReferenceId, p.ExternalTransactionId, p.CompletedAtUtc })
             }));
         })
+        .RequireEnterprisePermission(EnterprisePermission.OrdersRead)
         .WithSummary("Enterprise view: list completed/pending sales & scheduled bookings");
 
         group.MapGet("/enterprises/{slug}/bookings", async (string slug, ScheduleStatus? status, IGiroDbContext db, CancellationToken ct) =>
@@ -106,6 +108,7 @@ public static class OrderEndpoints
             var bookings = await query.OrderBy(b => b.StartAtUtc).Take(200).ToListAsync(ct);
             return Results.Ok(bookings);
         })
+        .RequireEnterprisePermission(EnterprisePermission.OrdersRead)
         .WithSummary("Enterprise view: list scheduled bookings (trips, hotels, appointments)");
 
         group.MapGet("/orders/{orderId:guid}", async (Guid orderId, IGiroDbContext db, CancellationToken ct) =>
