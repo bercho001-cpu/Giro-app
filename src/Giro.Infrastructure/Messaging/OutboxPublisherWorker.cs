@@ -45,8 +45,11 @@ public sealed class OutboxPublisherWorker(
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<GiroDbContext>();
 
+        var now = DateTimeOffset.UtcNow;
         var messages = await db.OutboxMessages
-            .Where(m => m.ProcessedAtUtc == null && m.RetryCount < 10)
+            .Where(m => m.ProcessedAtUtc == null
+                        && m.RetryCount < 10
+                        && (m.NextAttemptAtUtc == null || m.NextAttemptAtUtc <= now))
             .OrderBy(m => m.OccurredAtUtc)
             .Take(_options.OutboxBatchSize)
             .ToListAsync(ct);
@@ -85,17 +88,27 @@ public sealed class OutboxPublisherWorker(
                     cancellationToken: ct);
 
                 message.ProcessedAtUtc = DateTimeOffset.UtcNow;
+                message.NextAttemptAtUtc = null;
                 message.Error = null;
             }
             catch (Exception ex)
             {
                 message.RetryCount++;
+                var backoff = CalculateBackoff(message.RetryCount);
+                message.NextAttemptAtUtc = DateTimeOffset.UtcNow.Add(backoff);
                 message.Error = ex.Message.Length > 1900 ? ex.Message[..1900] : ex.Message;
-                logger.LogWarning(ex, "Failed to publish outbox message {MessageId} (attempt {Attempt})",
-                    message.Id, message.RetryCount);
+                logger.LogWarning(ex, "Failed to publish outbox message {MessageId} (attempt {Attempt}, next retry in {BackoffSeconds}s)",
+                    message.Id, message.RetryCount, backoff.TotalSeconds);
             }
         }
 
         await db.SaveChangesAsync(ct);
+    }
+
+    public static TimeSpan CalculateBackoff(int retryCount)
+    {
+        var exponent = Math.Clamp(retryCount, 1, 10);
+        var seconds = Math.Min(300, Math.Pow(2, exponent) * 5);
+        return TimeSpan.FromSeconds(seconds);
     }
 }

@@ -16,6 +16,7 @@ public static class DependencyInjection
         services.AddScoped<EnterpriseService>();
         services.AddScoped<OfferingService>();
         services.AddScoped<SalesWorkflowService>();
+        services.AddScoped<ExpiredOrderService>();
         services.AddScoped<PaymentWebhookService>();
         services.AddScoped<AgentChatService>();
 

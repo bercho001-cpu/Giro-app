@@ -377,6 +377,60 @@ public sealed class ApplicationServicesTests
             Guid.NewGuid(), DateTimeOffset.UtcNow, enterprise.Id, order.Id, "ana@example.com", 25m, "USD", PaymentProviderType.Stripe));
     }
 
+    // ── ExpiredOrderService ────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ExpiredOrderService_ReleasesOnlyExpiredPendingOrdersAndPreservesActiveOrPaidOrders()
+    {
+        await using var db = InMemoryGiroDbContext.Create();
+        var enterprise = new Enterprise("Vista", "vista", "USD", "UTC", PaymentProviderType.Stripe);
+        var offering = new Offering(enterprise.Id, OfferingType.Trip, "TR-EXP", "Tour", "Desc", 100m, "USD", true, stockQuantity: 10);
+        var slot = new ScheduleSlot(enterprise.Id, offering.Id, DateTimeOffset.UtcNow.AddDays(5), DateTimeOffset.UtcNow.AddDays(6), capacity: 10);
+
+        // 1. Expired pending order (2 spots, 2 stock held).
+        offering.ReserveStock(2);
+        slot.Reserve(2);
+        var expiredOrder = new SaleOrder(enterprise.Id, null, "Expired User", "exp@example.com", null, "USD", PaymentProviderType.Stripe);
+        expiredOrder.AddItem(offering.Id, offering.Name, 2, 100m);
+        expiredOrder.SubmitForPayment(TimeSpan.FromMinutes(15));
+        var expiredBooking = new Booking(enterprise.Id, expiredOrder.Id, offering.Id, slot.Id, "Expired User", "exp@example.com", slot.StartAtUtc, slot.EndAtUtc, 2);
+
+        // 2. Active (not yet expired) pending order (1 spot, 1 stock held).
+        offering.ReserveStock(1);
+        slot.Reserve(1);
+        var activeOrder = new SaleOrder(enterprise.Id, null, "Active User", "act@example.com", null, "USD", PaymentProviderType.Stripe);
+        activeOrder.AddItem(offering.Id, offering.Name, 1, 100m);
+        activeOrder.SubmitForPayment(TimeSpan.FromHours(2));
+        var activeBooking = new Booking(enterprise.Id, activeOrder.Id, offering.Id, slot.Id, "Active User", "act@example.com", slot.StartAtUtc, slot.EndAtUtc, 1);
+
+        // 3. Already paid order (must never expire).
+        offering.ReserveStock(1);
+        slot.Reserve(1);
+        var paidOrder = new SaleOrder(enterprise.Id, null, "Paid User", "paid@example.com", null, "USD", PaymentProviderType.Stripe);
+        paidOrder.AddItem(offering.Id, offering.Name, 1, 100m);
+        paidOrder.SubmitForPayment(TimeSpan.FromMinutes(1));
+        paidOrder.MarkPaid();
+
+        db.Enterprises.Add(enterprise);
+        db.Offerings.Add(offering);
+        db.ScheduleSlots.Add(slot);
+        db.SaleOrders.AddRange(expiredOrder, activeOrder, paidOrder);
+        db.Bookings.AddRange(expiredBooking, activeBooking);
+        await db.SaveChangesAsync();
+
+        var service = new ExpiredOrderService(db, NullLogger<ExpiredOrderService>.Instance);
+        var expiredCount = await service.ExpirePendingOrdersAsync(DateTimeOffset.UtcNow.AddMinutes(20));
+
+        Assert.Equal(1, expiredCount);
+        Assert.Equal(OrderStatus.Cancelled, (await db.SaleOrders.FirstAsync(o => o.Id == expiredOrder.Id)).Status);
+        Assert.Equal(ScheduleStatus.Cancelled, (await db.Bookings.FirstAsync(b => b.Id == expiredBooking.Id)).Status);
+        Assert.Equal(OrderStatus.PendingPayment, (await db.SaleOrders.FirstAsync(o => o.Id == activeOrder.Id)).Status);
+        Assert.Equal(ScheduleStatus.Tentative, (await db.Bookings.FirstAsync(b => b.Id == activeBooking.Id)).Status);
+        Assert.Equal(OrderStatus.Paid, (await db.SaleOrders.FirstAsync(o => o.Id == paidOrder.Id)).Status);
+        Assert.Equal(8, (await db.Offerings.FirstAsync(o => o.Id == offering.Id)).StockQuantity);
+        Assert.Equal(2, (await db.ScheduleSlots.FirstAsync(s => s.Id == slot.Id)).ReservedCount);
+    }
+
     private static JsonElement ParseJson(string json)
     {
         using var doc = JsonDocument.Parse(json);

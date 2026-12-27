@@ -18,6 +18,7 @@ public static class AgentChatEndpoints
                 ? Results.Ok(result.Value)
                 : Results.BadRequest(new { error = result.Error });
         })
+        .RequireRateLimiting("agent-chat")
         .WithSummary("Send a customer message to the enterprise's Gemini AI sales agent (auto-discovers offerings, checks slots, creates orders & payment links)");
 
         group.MapGet("/conversations/{conversationId:guid}", async (string slug, Guid conversationId, IGiroDbContext db, CancellationToken ct) =>

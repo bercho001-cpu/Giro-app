@@ -223,6 +223,9 @@ public sealed class DomainAggregatesAndInvariantsTests
 
         order.SubmitForPayment();
         Assert.Equal(OrderStatus.PendingPayment, order.Status);
+        Assert.NotNull(order.ExpiresAtUtc);
+        Assert.False(order.IsExpired(DateTimeOffset.UtcNow));
+        Assert.True(order.IsExpired(order.ExpiresAtUtc!.Value.AddSeconds(1)));
         var createdEvt = Assert.Single(order.DomainEvents.OfType<OrderCreatedEvent>());
         Assert.Equal("order.created", createdEvt.RoutingKey);
         Assert.Equal(350m, createdEvt.TotalAmount);
@@ -231,6 +234,8 @@ public sealed class DomainAggregatesAndInvariantsTests
         Assert.Equal("https://pay.test/1", order.CheckoutUrl);
 
         order.MarkPaid();
+        Assert.Null(order.ExpiresAtUtc);
+        Assert.False(order.IsExpired(DateTimeOffset.UtcNow.AddDays(30)));
         var firstPaidAt = order.PaidAtUtc;
         Assert.NotNull(firstPaidAt);
         order.MarkPaid(); // idempotent

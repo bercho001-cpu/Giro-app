@@ -92,7 +92,8 @@ public sealed class InfrastructureTests
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["ConnectionStrings:DefaultConnection"] = "Host=localhost;Port=5432;Database=giro;Username=giro;Password=dev"
+                ["ConnectionStrings:DefaultConnection"] = "Host=localhost;Port=5432;Database=giro;Username=giro;Password=dev",
+                ["DataProtection:PersistKeysToDatabase"] = "false"
             })
             .Build();
 
@@ -133,6 +134,19 @@ public sealed class InfrastructureTests
         Assert.Equal(typeof(EnterpriseCreatedEvent).FullName, outboxMsg.EventType);
         Assert.Contains("vista", outboxMsg.PayloadJson);
         Assert.Null(outboxMsg.ProcessedAtUtc);
+        Assert.Null(outboxMsg.NextAttemptAtUtc);
+        Assert.NotNull(db.DataProtectionKeys);
+    }
+
+    [Theory]
+    [InlineData(1, 10)]
+    [InlineData(2, 20)]
+    [InlineData(3, 40)]
+    [InlineData(6, 300)]
+    [InlineData(10, 300)]
+    public void OutboxPublisherWorker_CalculateBackoff_ScalesExponentiallyAndCapsAtFiveMinutes(int retryCount, int expectedSeconds)
+    {
+        Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), OutboxPublisherWorker.CalculateBackoff(retryCount));
     }
 
     // ── Anti-Corruption Layer: StripePaymentGateway ────────────────────────

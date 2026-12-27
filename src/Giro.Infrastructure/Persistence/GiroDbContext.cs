@@ -2,11 +2,12 @@ using System.Text.Json;
 using Giro.Application.Common.Interfaces;
 using Giro.Domain.Common;
 using Giro.Domain.Entities;
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 
 namespace Giro.Infrastructure.Persistence;
 
-public sealed class GiroDbContext(DbContextOptions<GiroDbContext> options) : DbContext(options), IGiroDbContext
+public sealed class GiroDbContext(DbContextOptions<GiroDbContext> options) : DbContext(options), IGiroDbContext, IDataProtectionKeyContext
 {
     public DbSet<Enterprise> Enterprises => Set<Enterprise>();
     public DbSet<AgentConfiguration> AgentConfigurations => Set<AgentConfiguration>();
@@ -21,6 +22,7 @@ public sealed class GiroDbContext(DbContextOptions<GiroDbContext> options) : DbC
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
     public DbSet<ProcessedEvent> ProcessedEvents => Set<ProcessedEvent>();
+    public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

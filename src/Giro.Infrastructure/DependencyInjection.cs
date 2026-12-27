@@ -4,6 +4,7 @@ using Giro.Infrastructure.Messaging;
 using Giro.Infrastructure.Payments;
 using Giro.Infrastructure.Persistence;
 using Giro.Infrastructure.Security;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,7 +31,12 @@ public static class DependencyInjection
 
         services.AddScoped<IGiroDbContext>(sp => sp.GetRequiredService<GiroDbContext>());
 
-        services.AddDataProtection();
+        var dataProtection = services.AddDataProtection()
+            .SetApplicationName("Giro");
+
+        if (configuration.GetValue("DataProtection:PersistKeysToDatabase", true))
+            dataProtection.PersistKeysToDbContext<GiroDbContext>();
+
         services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
         services.AddSingleton<IPublicUrlProvider, PublicUrlProvider>();
 
@@ -70,6 +76,7 @@ public static class DependencyInjection
         services.AddSingleton<RabbitMqConnectionProvider>();
         services.AddHostedService<OutboxPublisherWorker>();
         services.AddHostedService<RabbitMqEventConsumerWorker>();
+        services.AddHostedService<ExpiredOrderSweeperWorker>();
 
         return services;
     }

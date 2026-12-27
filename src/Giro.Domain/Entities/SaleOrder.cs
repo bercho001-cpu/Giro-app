@@ -50,6 +50,7 @@ public sealed class SaleOrder : Entity
     public string? CheckoutUrl { get; private set; }
     public string? Notes { get; private set; }
     public DateTimeOffset? PaidAtUtc { get; private set; }
+    public DateTimeOffset? ExpiresAtUtc { get; private set; }
 
     public IReadOnlyCollection<SaleOrderItem> Items => _items.AsReadOnly();
     public IReadOnlyCollection<Booking> Bookings => _bookings.AsReadOnly();
@@ -69,16 +70,20 @@ public sealed class SaleOrder : Entity
         return item;
     }
 
-    public void SubmitForPayment()
+    public void SubmitForPayment(TimeSpan? paymentWindow = null)
     {
         if (_items.Count == 0)
             throw new InvalidOperationException("Cannot submit an empty order for payment.");
 
         Status = OrderStatus.PendingPayment;
+        ExpiresAtUtc = DateTimeOffset.UtcNow.Add(paymentWindow ?? TimeSpan.FromMinutes(30));
         Touch();
         RaiseDomainEvent(new OrderCreatedEvent(
             Guid.NewGuid(), DateTimeOffset.UtcNow, EnterpriseId, Id, CustomerEmail, TotalAmount, Currency, PaymentProvider));
     }
+
+    public bool IsExpired(DateTimeOffset nowUtc) =>
+        Status == OrderStatus.PendingPayment && ExpiresAtUtc.HasValue && ExpiresAtUtc.Value <= nowUtc;
 
     public void AttachCheckoutUrl(string checkoutUrl)
     {
@@ -93,6 +98,7 @@ public sealed class SaleOrder : Entity
 
         Status = OrderStatus.Paid;
         PaidAtUtc = DateTimeOffset.UtcNow;
+        ExpiresAtUtc = null;
         Touch();
     }
 
@@ -102,6 +108,7 @@ public sealed class SaleOrder : Entity
             return;
 
         Status = OrderStatus.Scheduled;
+        ExpiresAtUtc = null;
         Touch();
     }
 
@@ -111,6 +118,7 @@ public sealed class SaleOrder : Entity
             throw new InvalidOperationException("Cannot cancel an already paid or scheduled order without refunding.");
 
         Status = OrderStatus.Cancelled;
+        ExpiresAtUtc = null;
         Touch();
     }
 

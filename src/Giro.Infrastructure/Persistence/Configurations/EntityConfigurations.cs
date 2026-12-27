@@ -144,6 +144,7 @@ public sealed class SaleOrderConfiguration : IEntityTypeConfiguration<SaleOrder>
         builder.ToTable("sale_orders");
         builder.HasKey(o => o.Id);
         builder.HasIndex(o => new { o.EnterpriseId, o.CreatedAtUtc });
+        builder.HasIndex(o => new { o.Status, o.ExpiresAtUtc });
         builder.Property(o => o.CustomerName).HasMaxLength(200).IsRequired();
         builder.Property(o => o.CustomerEmail).HasMaxLength(250).IsRequired();
         builder.Property(o => o.CustomerPhone).HasMaxLength(60);
@@ -222,7 +223,7 @@ public sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outbox
     {
         builder.ToTable("outbox_messages");
         builder.HasKey(m => m.Id);
-        builder.HasIndex(m => new { m.ProcessedAtUtc, m.OccurredAtUtc });
+        builder.HasIndex(m => new { m.ProcessedAtUtc, m.NextAttemptAtUtc, m.OccurredAtUtc });
         builder.Property(m => m.EventType).HasMaxLength(300).IsRequired();
         builder.Property(m => m.RoutingKey).HasMaxLength(150).IsRequired();
         builder.Property(m => m.PayloadJson).HasColumnType("jsonb").IsRequired();
