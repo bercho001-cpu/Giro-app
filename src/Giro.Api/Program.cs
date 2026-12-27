@@ -184,7 +184,6 @@ var app = builder.Build();
 
 app.UseForwardedHeaders();
 app.UseExceptionHandler();
-app.UseStaticFiles();
 app.UseRateLimiter();
 if (authEnabled)
 {
@@ -192,6 +191,7 @@ if (authEnabled)
     app.UseAuthorization();
 }
 app.UseAntiforgery();
+app.MapStaticAssets();
 
 var enableApiDocs = app.Environment.IsDevelopment()
     || app.Configuration.GetValue<bool>("Features:EnableApiDocs");
