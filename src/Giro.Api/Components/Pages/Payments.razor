@@ -1,0 +1,202 @@
+@page "/enterprises/{Slug}/payments"
+@inject PortalAuthService PortalAuth
+@inject EnterpriseService EnterpriseService
+@inject IdentityAndMembershipService IdentityService
+@inject IConfiguration Configuration
+@inject IPublicUrlProvider PublicUrlProvider
+
+<div class="page-header">
+    <div>
+        <h1>Payment Providers</h1>
+        <p class="subtitle">Enterprise: <span class="mono">@Slug</span> — credentials are encrypted at rest with DataProtection keys persisted in PostgreSQL.</p>
+    </div>
+</div>
+
+<EnterpriseSubnav Slug="@Slug" />
+
+@if (!string.IsNullOrEmpty(_message))
+{
+    <div class="alert @(_isError ? "alert-danger" : "alert-success")">@_message</div>
+}
+
+@if (!_allowed)
+{
+    <div class="alert alert-warning">You need <strong>PaymentsWrite</strong> permission to configure payment providers.</div>
+}
+else
+{
+    @if (_requireVerification && !_isVerified)
+    {
+        <div class="alert alert-warning">
+            Live (non-sandbox) payments require approved verification documents.
+            <a href="@($"/enterprises/{Slug}/verification")">Submit Verification Documents</a>
+        </div>
+    }
+
+    <div class="card">
+        <h2>Configured Providers</h2>
+        @if (_providers.Count == 0)
+        {
+            <p class="subtitle">No payment providers configured yet.</p>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>Provider</th><th>Enabled</th><th>Mode</th><th>Credentials</th><th>Webhook Secret</th><th>Callback URL</th></tr></thead>
+                    <tbody>
+                        @foreach (var p in _providers)
+                        {
+                            <tr>
+                                <td><strong>@p.Provider</strong></td>
+                                <td><span class="badge @(p.IsEnabled ? "badge-success" : "badge-danger")">@(p.IsEnabled ? "Yes" : "No")</span></td>
+                                <td><span class="badge @(p.UseSandbox ? "badge-warning" : "badge-primary")">@(p.UseSandbox ? "Sandbox" : "Live")</span></td>
+                                <td>@(p.HasCredentials ? "Encrypted" : "Missing")</td>
+                                <td>@(p.HasWebhookSecret ? "Encrypted" : "None")</td>
+                                <td class="mono">@($"{PublicUrlProvider.BaseUrl.TrimEnd('/')}/api/webhooks/{Slug}/{p.Provider.ToString().ToLowerInvariant()}")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+
+    <div class="card">
+        <h2>Configure Provider</h2>
+        <div class="form-grid">
+            <div class="field">
+                <label>Provider</label>
+                <select @bind="_provider">
+                    @foreach (var p in Enum.GetValues<PaymentProviderType>())
+                    {
+                        <option value="@p">@p</option>
+                    }
+                </select>
+            </div>
+            <div class="field">
+                <label>Options</label>
+                <div class="actions-row" style="margin-top:0.2rem">
+                    <label class="checkbox-row"><input type="checkbox" @bind="_isEnabled" /> Enabled</label>
+                    <label class="checkbox-row"><input type="checkbox" @bind="_useSandbox" /> Sandbox Mode</label>
+                </div>
+            </div>
+
+            @if (_provider == PaymentProviderType.Stripe)
+            {
+                <div class="field full">
+                    <label>Stripe Secret Key</label>
+                    <input type="password" @bind="_stripeSecretKey" placeholder="sk_test_..." />
+                </div>
+            }
+            else if (_provider == PaymentProviderType.MercadoPago)
+            {
+                <div class="field full">
+                    <label>Mercado Pago Access Token</label>
+                    <input type="password" @bind="_mpAccessToken" placeholder="TEST-..." />
+                </div>
+            }
+            else
+            {
+                <div class="field">
+                    <label>PayPal Client ID</label>
+                    <input type="text" @bind="_ppClientId" />
+                </div>
+                <div class="field">
+                    <label>PayPal Client Secret</label>
+                    <input type="password" @bind="_ppClientSecret" />
+                </div>
+                <div class="field full">
+                    <label>PayPal Webhook ID (optional)</label>
+                    <input type="text" @bind="_externalWebhookId" />
+                </div>
+            }
+
+            <div class="field full">
+                <label>Webhook Signing Secret (optional — preserved on update if left blank)</label>
+                <input type="password" @bind="_webhookSecret" />
+            </div>
+        </div>
+        <div class="actions-row">
+            <button class="btn btn-primary" disabled="@_busy" @onclick="SaveAsync">Save Provider</button>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public string Slug { get; set; } = string.Empty;
+
+    private bool _allowed;
+    private bool _requireVerification;
+    private bool _isVerified;
+    private bool _busy;
+    private string? _message;
+    private bool _isError;
+    private IReadOnlyList<PaymentConfigDto> _providers = [];
+
+    private PaymentProviderType _provider = PaymentProviderType.Stripe;
+    private bool _isEnabled = true;
+    private bool _useSandbox = true;
+    private string _stripeSecretKey = string.Empty;
+    private string _mpAccessToken = string.Empty;
+    private string _ppClientId = string.Empty;
+    private string _ppClientSecret = string.Empty;
+    private string _webhookSecret = string.Empty;
+    private string _externalWebhookId = string.Empty;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var session = await PortalAuth.GetSessionAsync();
+        _allowed = await PortalAuth.CanAccessAsync(session, Slug, EnterprisePermission.PaymentsWrite);
+        _requireVerification = Configuration.GetValue("Verification:RequireForProduction", false);
+        _isVerified = await IdentityService.IsEnterpriseSlugVerifiedAsync(Slug, CancellationToken.None);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var res = await EnterpriseService.GetBySlugAsync(Slug, CancellationToken.None);
+        _providers = res.Value?.PaymentProviders ?? [];
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        _message = null;
+        try
+        {
+            if (!_useSandbox && _requireVerification && !_isVerified)
+            {
+                _isError = true;
+                _message = "Enterprise documents must be approved before enabling live (non-sandbox) payments.";
+                return;
+            }
+
+            object credsObj = _provider switch
+            {
+                PaymentProviderType.Stripe => new { secretKey = _stripeSecretKey },
+                PaymentProviderType.MercadoPago => new { accessToken = _mpAccessToken },
+                _ => new { clientId = _ppClientId, clientSecret = _ppClientSecret }
+            };
+
+            var credsJson = JsonSerializer.SerializeToElement(credsObj);
+            var res = await EnterpriseService.ConfigurePaymentProviderAsync(Slug, new ConfigurePaymentProviderRequest(
+                _provider, _isEnabled, _useSandbox, credsJson,
+                string.IsNullOrWhiteSpace(_webhookSecret) ? null : _webhookSecret,
+                string.IsNullOrWhiteSpace(_externalWebhookId) ? null : _externalWebhookId), CancellationToken.None);
+
+            _isError = res.IsFailure;
+            _message = res.IsSuccess ? $"{_provider} configuration encrypted and saved." : res.Error;
+            if (res.IsSuccess) await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _isError = true;
+            _message = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

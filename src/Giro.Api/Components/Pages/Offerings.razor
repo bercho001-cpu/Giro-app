@@ -1,0 +1,316 @@
+@page "/enterprises/{Slug}/offerings"
+@inject PortalAuthService PortalAuth
+@inject OfferingService OfferingService
+
+<div class="page-header">
+    <div>
+        <h1>Offerings &amp; Schedule Slots</h1>
+        <p class="subtitle">Enterprise: <span class="mono">@Slug</span></p>
+    </div>
+</div>
+
+<EnterpriseSubnav Slug="@Slug" />
+
+@if (!string.IsNullOrEmpty(_message))
+{
+    <div class="alert @(_isError ? "alert-danger" : "alert-success")">@_message</div>
+}
+
+@if (!_canCatalog && !_canSlots)
+{
+    <div class="alert alert-warning">You need <strong>CatalogWrite</strong> or <strong>SlotsWrite</strong> permission to modify offerings.</div>
+}
+
+<div class="grid-2">
+    @if (_canCatalog)
+    {
+        <div class="card">
+            <h2>Add Offering</h2>
+            <div class="form-grid">
+                <div class="field">
+                    <label>Type</label>
+                    <select @bind="_type">
+                        @foreach (var t in Enum.GetValues<OfferingType>())
+                        {
+                            <option value="@t">@t</option>
+                        }
+                    </select>
+                </div>
+                <div class="field">
+                    <label>SKU</label>
+                    <input type="text" @bind="_sku" placeholder="RIO-3D" />
+                </div>
+                <div class="field full">
+                    <label>Name</label>
+                    <input type="text" @bind="_name" placeholder="Rio 3-Day Tour" />
+                </div>
+                <div class="field full">
+                    <label>Description</label>
+                    <textarea @bind="_description" placeholder="What's included..."></textarea>
+                </div>
+                <div class="field">
+                    <label>Base Price</label>
+                    <input type="number" step="0.01" @bind="_basePrice" />
+                </div>
+                <div class="field">
+                    <label>Currency</label>
+                    <input type="text" @bind="_currency" placeholder="USD" />
+                </div>
+                <div class="field">
+                    <label>Stock Quantity (blank = unlimited)</label>
+                    <input type="number" @bind="_stock" />
+                </div>
+                <div class="checkbox-row">
+                    <input id="reqSched" type="checkbox" @bind="_requiresScheduling" />
+                    <label for="reqSched">Requires Scheduling</label>
+                </div>
+            </div>
+            <div class="actions-row">
+                <button class="btn btn-primary" disabled="@_busy" @onclick="CreateOfferingAsync">Create Offering</button>
+            </div>
+        </div>
+    }
+
+    @if (_canSlots)
+    {
+        <div class="card">
+            <h2>Add Schedule Slot</h2>
+            <div class="form-grid">
+                <div class="field full">
+                    <label>Offering</label>
+                    <select @bind="_slotOfferingId">
+                        <option value="">-- Select offering --</option>
+                        @foreach (var o in _offerings)
+                        {
+                            <option value="@o.Id">@o.Name (@o.Sku)</option>
+                        }
+                    </select>
+                </div>
+                <div class="field">
+                    <label>Start (UTC ISO)</label>
+                    <input type="text" @bind="_slotStart" placeholder="2027-01-15T12:00:00Z" />
+                </div>
+                <div class="field">
+                    <label>End (UTC ISO)</label>
+                    <input type="text" @bind="_slotEnd" placeholder="2027-01-15T16:00:00Z" />
+                </div>
+                <div class="field">
+                    <label>Capacity</label>
+                    <input type="number" @bind="_slotCapacity" />
+                </div>
+                <div class="field">
+                    <label>Price Override (optional)</label>
+                    <input type="number" step="0.01" @bind="_slotPriceOverride" />
+                </div>
+                <div class="field full">
+                    <label>Label (optional)</label>
+                    <input type="text" @bind="_slotLabel" placeholder="Morning Group" />
+                </div>
+            </div>
+            <div class="actions-row">
+                <button class="btn btn-primary" disabled="@_busy" @onclick="CreateSlotAsync">Add Slot</button>
+            </div>
+        </div>
+    }
+</div>
+
+<div class="card">
+    <h2>Catalog (@_offerings.Count)</h2>
+    @if (_offerings.Count == 0)
+    {
+        <p class="subtitle">No offerings yet.</p>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr><th>Name</th><th>Type</th><th>SKU</th><th>Price</th><th>Stock</th><th>Status</th><th>Slots</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var o in _offerings)
+                    {
+                        <tr>
+                            <td><strong>@o.Name</strong><div class="subtitle" style="font-size:0.8rem">@o.Description</div></td>
+                            <td><span class="badge">@o.Type</span></td>
+                            <td class="mono">@o.Sku</td>
+                            <td>@o.BasePrice.ToString("0.00") @o.Currency</td>
+                            <td>@(o.StockQuantity?.ToString() ?? "∞")</td>
+                            <td>
+                                <span class="badge @(o.IsActive ? "badge-success" : "badge-danger")">@(o.IsActive ? "Active" : "Inactive")</span>
+                            </td>
+                            <td>
+                                <button class="btn btn-secondary btn-sm" @onclick="() => LoadSlotsAsync(o)">View Slots</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+@if (_selectedOffering is not null)
+{
+    <div class="card">
+        <h3>Slots for @_selectedOffering.Name</h3>
+        @if (_slots.Count == 0)
+        {
+            <p class="subtitle">No schedule slots created yet.</p>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>Label</th><th>Start (UTC)</th><th>End (UTC)</th><th>Available</th><th>Price Override</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var s in _slots)
+                        {
+                            <tr>
+                                <td>@(s.Label ?? "—")</td>
+                                <td class="mono">@s.StartAtUtc.ToString("u")</td>
+                                <td class="mono">@s.EndAtUtc.ToString("u")</td>
+                                <td>@s.AvailableCapacity / @s.Capacity</td>
+                                <td>@(s.PriceOverride?.ToString("0.00") ?? "Default")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public string Slug { get; set; } = string.Empty;
+
+    private PortalSessionInfo? _session;
+    private bool _canCatalog;
+    private bool _canSlots;
+    private bool _busy;
+    private string? _message;
+    private bool _isError;
+
+    private IReadOnlyList<OfferingDto> _offerings = [];
+    private OfferingDto? _selectedOffering;
+    private IReadOnlyList<ScheduleSlotDto> _slots = [];
+
+    private OfferingType _type = OfferingType.Trip;
+    private string _sku = string.Empty;
+    private string _name = string.Empty;
+    private string _description = string.Empty;
+    private decimal _basePrice = 100m;
+    private string _currency = "USD";
+    private int? _stock;
+    private bool _requiresScheduling = true;
+
+    private string _slotOfferingId = string.Empty;
+    private string _slotStart = DateTimeOffset.UtcNow.AddDays(7).ToString("yyyy-MM-ddTHH:00:00Z");
+    private string _slotEnd = DateTimeOffset.UtcNow.AddDays(7).AddHours(3).ToString("yyyy-MM-ddTHH:00:00Z");
+    private int _slotCapacity = 10;
+    private decimal? _slotPriceOverride;
+    private string _slotLabel = string.Empty;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _session = await PortalAuth.GetSessionAsync();
+        _canCatalog = await PortalAuth.CanAccessAsync(_session, Slug, EnterprisePermission.CatalogWrite);
+        _canSlots = await PortalAuth.CanAccessAsync(_session, Slug, EnterprisePermission.SlotsWrite);
+        await LoadOfferingsAsync();
+    }
+
+    private async Task LoadOfferingsAsync()
+    {
+        var res = await OfferingService.ListAsync(Slug, null, onlyActive: false, CancellationToken.None);
+        _offerings = res.Value ?? [];
+    }
+
+    private async Task LoadSlotsAsync(OfferingDto offering)
+    {
+        _selectedOffering = offering;
+        var res = await OfferingService.ListSlotsAsync(Slug, offering.Id, null, null, CancellationToken.None);
+        _slots = res.Value ?? [];
+    }
+
+    private async Task CreateOfferingAsync()
+    {
+        _busy = true;
+        _message = null;
+        try
+        {
+            var res = await OfferingService.CreateAsync(Slug, new CreateOfferingRequest(
+                _type, _sku, _name, _description, _basePrice, _currency, _requiresScheduling, _stock), CancellationToken.None);
+
+            if (res.IsSuccess)
+            {
+                _isError = false;
+                _message = $"Offering '{res.Value!.Name}' created.";
+                _sku = _name = _description = string.Empty;
+                await LoadOfferingsAsync();
+            }
+            else
+            {
+                _isError = true;
+                _message = res.Error;
+            }
+        }
+        catch (Exception ex)
+        {
+            _isError = true;
+            _message = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CreateSlotAsync()
+    {
+        _busy = true;
+        _message = null;
+        try
+        {
+            if (!Guid.TryParse(_slotOfferingId, out var offeringId))
+            {
+                _isError = true;
+                _message = "Please select an offering.";
+                return;
+            }
+            if (!DateTimeOffset.TryParse(_slotStart, out var start) || !DateTimeOffset.TryParse(_slotEnd, out var end))
+            {
+                _isError = true;
+                _message = "Invalid UTC date format (use ISO-8601, e.g. 2027-01-15T12:00:00Z).";
+                return;
+            }
+
+            var res = await OfferingService.CreateSlotAsync(Slug, offeringId, new CreateScheduleSlotRequest(
+                start, end, _slotCapacity, _slotPriceOverride, _slotLabel), CancellationToken.None);
+
+            if (res.IsSuccess)
+            {
+                _isError = false;
+                _message = "Schedule slot added.";
+                _slotLabel = string.Empty;
+                var off = _offerings.FirstOrDefault(o => o.Id == offeringId);
+                if (off is not null) await LoadSlotsAsync(off);
+            }
+            else
+            {
+                _isError = true;
+                _message = res.Error;
+            }
+        }
+        catch (Exception ex)
+        {
+            _isError = true;
+            _message = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

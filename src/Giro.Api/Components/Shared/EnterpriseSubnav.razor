@@ -1,0 +1,13 @@
+<div class="subnav">
+    <NavLink href="@($"/enterprises/{Slug}/offerings")">Offerings &amp; Slots</NavLink>
+    <NavLink href="@($"/enterprises/{Slug}/agent")">AI Agent</NavLink>
+    <NavLink href="@($"/enterprises/{Slug}/payments")">Payments</NavLink>
+    <NavLink href="@($"/enterprises/{Slug}/members")">Team &amp; Ranks</NavLink>
+    <NavLink href="@($"/enterprises/{Slug}/verification")">Verification</NavLink>
+    <NavLink href="@($"/enterprises/{Slug}/orders")">Orders &amp; Bookings</NavLink>
+    <NavLink href="@($"/enterprises/{Slug}/chat")">Live Chat Tester</NavLink>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Slug { get; set; } = string.Empty;
+}

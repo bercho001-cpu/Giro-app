@@ -1,0 +1,140 @@
+@page "/enterprises/{Slug}/agent"
+@inject PortalAuthService PortalAuth
+@inject EnterpriseService EnterpriseService
+
+<div class="page-header">
+    <div>
+        <h1>AI Agent Configuration</h1>
+        <p class="subtitle">Enterprise: <span class="mono">@Slug</span></p>
+    </div>
+</div>
+
+<EnterpriseSubnav Slug="@Slug" />
+
+@if (!string.IsNullOrEmpty(_message))
+{
+    <div class="alert @(_isError ? "alert-danger" : "alert-success")">@_message</div>
+}
+
+@if (!_allowed)
+{
+    <div class="alert alert-warning">You need <strong>AgentWrite</strong> permission to edit the AI agent configuration.</div>
+}
+else
+{
+    <div class="card">
+        <h2>Gemini Sales &amp; Booking Persona</h2>
+        <div class="form-grid">
+            <div class="field">
+                <label>Agent Name</label>
+                <input type="text" @bind="_agentName" />
+            </div>
+            <div class="field">
+                <label>Model Name</label>
+                <input type="text" @bind="_modelName" placeholder="gemini-2.5-flash" />
+            </div>
+            <div class="field">
+                <label>Language</label>
+                <input type="text" @bind="_language" placeholder="en" />
+            </div>
+            <div class="field">
+                <label>Temperature (@_temperature.ToString("0.0"))</label>
+                <input type="number" step="0.1" min="0" max="2" @bind="_temperature" />
+            </div>
+            <div class="field full">
+                <label>Persona</label>
+                <textarea @bind="_persona"></textarea>
+            </div>
+            <div class="field full">
+                <label>System Instructions</label>
+                <textarea style="min-height:110px" @bind="_systemInstructions"></textarea>
+            </div>
+            <div class="field full">
+                <label>Greeting Message (optional)</label>
+                <input type="text" @bind="_greeting" />
+            </div>
+            <div class="field full">
+                <label>Booking Policy (optional)</label>
+                <input type="text" @bind="_bookingPolicy" />
+            </div>
+            <div class="field">
+                <label>Success Redirect URL (optional)</label>
+                <input type="url" @bind="_successUrl" />
+            </div>
+            <div class="field">
+                <label>Cancel Redirect URL (optional)</label>
+                <input type="url" @bind="_cancelUrl" />
+            </div>
+        </div>
+        <div class="actions-row">
+            <button class="btn btn-primary" disabled="@_busy" @onclick="SaveAsync">Save Agent Config</button>
+            <a class="btn btn-secondary" href="@($"/enterprises/{Slug}/chat")">Test in Live Chat</a>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public string Slug { get; set; } = string.Empty;
+
+    private bool _allowed;
+    private bool _busy;
+    private string? _message;
+    private bool _isError;
+
+    private string _agentName = string.Empty;
+    private string _persona = string.Empty;
+    private string _systemInstructions = string.Empty;
+    private string _modelName = "gemini-2.5-flash";
+    private double _temperature = 0.4;
+    private string _language = "en";
+    private string? _greeting;
+    private string? _bookingPolicy;
+    private string? _successUrl;
+    private string? _cancelUrl;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var session = await PortalAuth.GetSessionAsync();
+        _allowed = await PortalAuth.CanAccessAsync(session, Slug, EnterprisePermission.AgentWrite);
+        if (!_allowed) return;
+
+        var res = await EnterpriseService.GetBySlugAsync(Slug, CancellationToken.None);
+        if (res.IsSuccess && res.Value?.Agent is { } a)
+        {
+            _agentName = a.AgentName;
+            _persona = a.Persona;
+            _systemInstructions = a.SystemInstructions;
+            _modelName = a.ModelName;
+            _temperature = a.Temperature;
+            _language = a.Language;
+            _greeting = a.GreetingMessage;
+            _bookingPolicy = a.BookingPolicy;
+            _successUrl = a.SuccessRedirectUrl;
+            _cancelUrl = a.CancelRedirectUrl;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        _message = null;
+        try
+        {
+            var res = await EnterpriseService.ConfigureAgentAsync(Slug, new ConfigureAgentRequest(
+                _agentName, _persona, _systemInstructions, _modelName, _temperature, _language,
+                _greeting, _bookingPolicy, _successUrl, _cancelUrl), CancellationToken.None);
+
+            _isError = res.IsFailure;
+            _message = res.IsSuccess ? "AI agent configuration saved." : res.Error;
+        }
+        catch (Exception ex)
+        {
+            _isError = true;
+            _message = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

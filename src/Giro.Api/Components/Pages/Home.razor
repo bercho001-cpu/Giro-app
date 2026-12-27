@@ -1,0 +1,166 @@
+@page "/"
+@inject PortalAuthService PortalAuth
+@inject IdentityAndMembershipService IdentityService
+@inject EnterpriseService EnterpriseService
+
+<div class="page-header">
+    <div>
+        <h1>Welcome to Giro Portal</h1>
+        <p class="subtitle">Multi-enterprise AI sales, booking, payment &amp; team management on ASP.NET Core Blazor.</p>
+    </div>
+    <div class="actions-row" style="margin-top:0">
+        <a class="btn btn-primary" href="/enterprises">Manage Enterprises</a>
+        <a class="btn btn-secondary" href="/scalar/v1" target="_blank" rel="noopener">Open API Docs</a>
+    </div>
+</div>
+
+@if (_session is { AuthEnabled: true, IsAuthenticated: false })
+{
+    <div class="alert alert-info">
+        @if (_session.OidcConfigured)
+        {
+            <span>Sign in with your Auth0 / Google account to manage your enterprises, employees, AI agent, and payments.</span>
+            <a class="btn btn-primary btn-sm" style="margin-left:0.75rem" href="/auth/login" data-enhance-nav="false">Sign In</a>
+        }
+        else
+        {
+            <span>
+                <strong>Auth0 browser login setup needed:</strong> create a <em>Regular Web Application</em> in Auth0,
+                add callback URL <span class="mono">/signin-oidc</span>, and set
+                <span class="mono">Auth0__ClientId</span> &amp; <span class="mono">Auth0__ClientSecret</span> in Render.
+            </span>
+        }
+    </div>
+}
+
+<div class="grid-3">
+    <div class="card">
+        <div class="stat-label">Accessible Enterprises</div>
+        <div class="stat-value">@_enterpriseCount</div>
+    </div>
+    <div class="card">
+        <div class="stat-label">Auth0 Protection</div>
+        <div class="stat-value" style="font-size:1.15rem;margin-top:0.55rem">
+            @if (_session?.AuthEnabled == true)
+            {
+                <span class="badge badge-success">Enabled</span>
+            }
+            else
+            {
+                <span class="badge badge-warning">Disabled (Dev)</span>
+            }
+        </div>
+    </div>
+    <div class="card">
+        <div class="stat-label">API Health &amp; Docs</div>
+        <div class="actions-row" style="margin-top:0.45rem">
+            <a class="btn btn-secondary btn-sm" href="/health" target="_blank" rel="noopener">/health</a>
+            <a class="btn btn-secondary btn-sm" href="/scalar/v1" target="_blank" rel="noopener">/scalar/v1</a>
+        </div>
+    </div>
+</div>
+
+@if (_myEnterprises.Count > 0)
+{
+    <div class="card">
+        <h2>Your Enterprises</h2>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Enterprise</th>
+                        <th>Slug</th>
+                        <th>Role</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var item in _myEnterprises)
+                    {
+                        <tr>
+                            <td><strong>@item.EnterpriseName</strong></td>
+                            <td class="mono">@item.EnterpriseSlug</td>
+                            <td>
+                                <span class="badge badge-primary">@item.Role</span>
+                                @if (item.OwnershipPercentage.HasValue)
+                                {
+                                    <span class="badge">@item.OwnershipPercentage.Value.ToString("0.##")%</span>
+                                }
+                            </td>
+                            <td>
+                                @if (item.IsVerifiedForProduction)
+                                {
+                                    <span class="badge badge-success">Verified</span>
+                                }
+                                else
+                                {
+                                    <span class="badge badge-warning">Sandbox / Pending</span>
+                                }
+                            </td>
+                            <td>
+                                <div class="actions-row" style="margin-top:0">
+                                    <a class="btn btn-secondary btn-sm" href="@($"/enterprises/{item.EnterpriseSlug}/offerings")">Manage</a>
+                                    <a class="btn btn-primary btn-sm" href="@($"/enterprises/{item.EnterpriseSlug}/chat")">Chat</a>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+else if (_allEnterprises.Count > 0)
+{
+    <div class="card">
+        <h2>Registered Enterprises</h2>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr><th>Name</th><th>Slug</th><th>Currency</th><th>Actions</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var ent in _allEnterprises)
+                    {
+                        <tr>
+                            <td><strong>@ent.Name</strong></td>
+                            <td class="mono">@ent.Slug</td>
+                            <td>@ent.DefaultCurrency</td>
+                            <td>
+                                <div class="actions-row" style="margin-top:0">
+                                    <a class="btn btn-secondary btn-sm" href="@($"/enterprises/{ent.Slug}/offerings")">Manage</a>
+                                    <a class="btn btn-primary btn-sm" href="@($"/enterprises/{ent.Slug}/chat")">Chat</a>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    private PortalSessionInfo? _session;
+    private IReadOnlyList<MyEnterpriseMembershipDto> _myEnterprises = [];
+    private IReadOnlyList<EnterpriseSummaryDto> _allEnterprises = [];
+    private int _enterpriseCount;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _session = await PortalAuth.GetSessionAsync();
+        if (_session.AuthEnabled && _session.IsAuthenticated && _session.SubjectId is not null)
+        {
+            var res = await IdentityService.ListMyEnterprisesAsync(_session.SubjectId, CancellationToken.None);
+            _myEnterprises = res.Value ?? [];
+            _enterpriseCount = _myEnterprises.Count;
+        }
+        else if (!_session.AuthEnabled)
+        {
+            var res = await EnterpriseService.ListAsync(CancellationToken.None);
+            _allEnterprises = res.Value ?? [];
+            _enterpriseCount = _allEnterprises.Count;
+        }
+    }
+}

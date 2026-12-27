@@ -1,0 +1,282 @@
+@page "/enterprises"
+@inject PortalAuthService PortalAuth
+@inject IdentityAndMembershipService IdentityService
+@inject EnterpriseService EnterpriseService
+
+<div class="page-header">
+    <div>
+        <h1>Enterprises &amp; Invitations</h1>
+        <p class="subtitle">Create an enterprise as PrimaryOwner, switch workspaces, or accept an employee invitation.</p>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(_message))
+{
+    <div class="alert @(_isError ? "alert-danger" : "alert-success")">@_message</div>
+}
+
+@if (_session is { AuthEnabled: true, IsAuthenticated: false })
+{
+    <div class="alert alert-warning">
+        Please sign in first to create enterprises or view your memberships.
+        @if (_session.OidcConfigured)
+        {
+            <a class="btn btn-primary btn-sm" style="margin-left:0.5rem" href="/auth/login" data-enhance-nav="false">Sign In</a>
+        }
+    </div>
+}
+else
+{
+    <div class="grid-2">
+        <div class="card">
+            <h2>Create New Enterprise</h2>
+            <div class="form-grid">
+                <div class="field">
+                    <label>Name</label>
+                    <input type="text" @bind="_name" placeholder="Sol Hotel" />
+                </div>
+                <div class="field">
+                    <label>Slug</label>
+                    <input type="text" @bind="_slug" placeholder="sol-hotel" />
+                </div>
+                <div class="field">
+                    <label>Currency</label>
+                    <input type="text" @bind="_currency" placeholder="USD" />
+                </div>
+                <div class="field">
+                    <label>Timezone</label>
+                    <input type="text" @bind="_timezone" placeholder="America/Sao_Paulo" />
+                </div>
+                <div class="field">
+                    <label>Default Payment Provider</label>
+                    <select @bind="_defaultProvider">
+                        @foreach (var p in Enum.GetValues<PaymentProviderType>())
+                        {
+                            <option value="@p">@p</option>
+                        }
+                    </select>
+                </div>
+                <div class="field">
+                    <label>Notification Webhook URL (optional)</label>
+                    <input type="url" @bind="_webhookUrl" placeholder="https://your-system/webhook" />
+                </div>
+            </div>
+            <div class="actions-row">
+                <button class="btn btn-primary" disabled="@_busy" @onclick="CreateEnterpriseAsync">Create Enterprise</button>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Accept Employee / Co-Owner Invitation</h2>
+            <div class="field">
+                <label>One-Time Invitation Token</label>
+                <input type="text" @bind="_inviteToken" placeholder="Paste the invitation token you received" />
+            </div>
+            <p class="subtitle" style="margin-top:0.5rem">
+                Your signed-in Auth0 email must match the email the invitation was sent to.
+            </p>
+            <div class="actions-row">
+                <button class="btn btn-success" disabled="@(_busy || _session?.IsAuthenticated != true)" @onclick="AcceptInviteAsync">
+                    Accept Invitation
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>@(_session?.AuthEnabled == true ? "My Enterprises" : "All Enterprises")</h2>
+        @if (_session?.AuthEnabled == true)
+        {
+            @if (_myEnterprises.Count == 0)
+            {
+                <p class="subtitle">You don't belong to any enterprises yet. Create one or accept an invitation above.</p>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr><th>Name</th><th>Slug</th><th>Role / Ownership</th><th>Permissions</th><th>Open</th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var e in _myEnterprises)
+                            {
+                                <tr>
+                                    <td><strong>@e.EnterpriseName</strong></td>
+                                    <td class="mono">@e.EnterpriseSlug</td>
+                                    <td>
+                                        <span class="badge badge-primary">@e.Role</span>
+                                        @if (e.OwnershipPercentage.HasValue)
+                                        {
+                                            <span class="badge">@e.OwnershipPercentage.Value.ToString("0.##")%</span>
+                                        }
+                                        @if (e.IsVerifiedForProduction)
+                                        {
+                                            <span class="badge badge-success">Verified</span>
+                                        }
+                                    </td>
+                                    <td>
+                                        <div class="pill-list">
+                                            @foreach (var perm in e.EffectivePermissions)
+                                            {
+                                                <span class="badge">@perm</span>
+                                            }
+                                        </div>
+                                    </td>
+                                    <td>
+                                        <div class="actions-row" style="margin-top:0">
+                                            <a class="btn btn-secondary btn-sm" href="@($"/enterprises/{e.EnterpriseSlug}/offerings")">Workspace</a>
+                                            <a class="btn btn-primary btn-sm" href="@($"/enterprises/{e.EnterpriseSlug}/chat")">Chat</a>
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        }
+        else
+        {
+            @if (_allEnterprises.Count == 0)
+            {
+                <p class="subtitle">No enterprises created yet.</p>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr><th>Name</th><th>Slug</th><th>Currency</th><th>Provider</th><th>Open</th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var e in _allEnterprises)
+                            {
+                                <tr>
+                                    <td><strong>@e.Name</strong></td>
+                                    <td class="mono">@e.Slug</td>
+                                    <td>@e.DefaultCurrency</td>
+                                    <td>@e.DefaultPaymentProvider</td>
+                                    <td>
+                                        <div class="actions-row" style="margin-top:0">
+                                            <a class="btn btn-secondary btn-sm" href="@($"/enterprises/{e.Slug}/offerings")">Workspace</a>
+                                            <a class="btn btn-primary btn-sm" href="@($"/enterprises/{e.Slug}/chat")">Chat</a>
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        }
+    </div>
+}
+
+@code {
+    private PortalSessionInfo? _session;
+    private IReadOnlyList<MyEnterpriseMembershipDto> _myEnterprises = [];
+    private IReadOnlyList<EnterpriseSummaryDto> _allEnterprises = [];
+
+    private string _name = string.Empty;
+    private string _slug = string.Empty;
+    private string _currency = "USD";
+    private string _timezone = "UTC";
+    private PaymentProviderType _defaultProvider = PaymentProviderType.Stripe;
+    private string _webhookUrl = string.Empty;
+    private string _inviteToken = string.Empty;
+    private string? _message;
+    private bool _isError;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _session = await PortalAuth.GetSessionAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (_session is { AuthEnabled: true, IsAuthenticated: true, SubjectId: not null })
+        {
+            var res = await IdentityService.ListMyEnterprisesAsync(_session.SubjectId, CancellationToken.None);
+            _myEnterprises = res.Value ?? [];
+        }
+        else if (_session is { AuthEnabled: false })
+        {
+            var res = await EnterpriseService.ListAsync(CancellationToken.None);
+            _allEnterprises = res.Value ?? [];
+        }
+    }
+
+    private async Task CreateEnterpriseAsync()
+    {
+        _busy = true;
+        _message = null;
+        try
+        {
+            var req = new CreateEnterpriseRequest(_name, _slug, _currency, _timezone, _defaultProvider, _webhookUrl);
+            var res = _session is { IsAuthenticated: true, SubjectId: not null }
+                ? await IdentityService.CreateEnterpriseWithOwnerAsync(_session.SubjectId, _session.Email, _session.FullName, req, CancellationToken.None)
+                : await EnterpriseService.CreateAsync(req, CancellationToken.None);
+
+            if (res.IsSuccess)
+            {
+                _isError = false;
+                _message = $"Created enterprise '{res.Value!.Name}' ({res.Value.Slug}).";
+                _name = string.Empty;
+                _slug = string.Empty;
+                _webhookUrl = string.Empty;
+                await LoadAsync();
+            }
+            else
+            {
+                _isError = true;
+                _message = res.Error;
+            }
+        }
+        catch (Exception ex)
+        {
+            _isError = true;
+            _message = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task AcceptInviteAsync()
+    {
+        if (_session?.SubjectId is null) return;
+        _busy = true;
+        _message = null;
+        try
+        {
+            var res = await IdentityService.AcceptInvitationAsync(
+                _session.SubjectId, _session.Email, _session.FullName, _inviteToken, CancellationToken.None);
+
+            if (res.IsSuccess)
+            {
+                _isError = false;
+                _message = $"Joined '{res.Value!.EnterpriseName}' as {res.Value.Role}!";
+                _inviteToken = string.Empty;
+                await LoadAsync();
+            }
+            else
+            {
+                _isError = true;
+                _message = res.Error;
+            }
+        }
+        catch (Exception ex)
+        {
+            _isError = true;
+            _message = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

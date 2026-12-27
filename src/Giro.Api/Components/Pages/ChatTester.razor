@@ -1,0 +1,140 @@
+@page "/enterprises/{Slug}/chat"
+@inject AgentChatService AgentChatService
+
+<div class="page-header">
+    <div>
+        <h1>Live AI Agent Chat Tester</h1>
+        <p class="subtitle">Enterprise: <span class="mono">@Slug</span> — tests Gemini tool calling, slot holds, and checkout link generation.</p>
+    </div>
+    <button class="btn btn-secondary btn-sm" @onclick="ResetChat">New Conversation</button>
+</div>
+
+<EnterpriseSubnav Slug="@Slug" />
+
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-danger">@_error</div>
+}
+
+<div class="card">
+    <div class="form-grid" style="margin-bottom:0.85rem">
+        <div class="field">
+            <label>Customer Name (optional)</label>
+            <input type="text" @bind="_customerName" placeholder="Ana Silva" />
+        </div>
+        <div class="field">
+            <label>Customer Email (optional)</label>
+            <input type="email" @bind="_customerEmail" placeholder="ana@example.com" />
+        </div>
+    </div>
+
+    <div class="chat-box">
+        @if (_messages.Count == 0)
+        {
+            <div class="subtitle">Ask the AI agent what's available, check dates, or request a booking!</div>
+        }
+        @foreach (var m in _messages)
+        {
+            <div class="bubble @(m.IsUser ? "bubble-user" : "bubble-model")">
+                @m.Text
+                @if (m.Tools.Count > 0)
+                {
+                    <div class="pill-list" style="margin-top:0.45rem">
+                        @foreach (var t in m.Tools)
+                        {
+                            <span class="badge badge-primary">@t</span>
+                        }
+                    </div>
+                }
+                @if (!string.IsNullOrWhiteSpace(m.CheckoutUrl))
+                {
+                    <div class="actions-row" style="margin-top:0.55rem">
+                        <a class="btn btn-success btn-sm" href="@m.CheckoutUrl" target="_blank" rel="noopener">
+                            Open @m.PaymentProvider Checkout
+                        </a>
+                    </div>
+                }
+            </div>
+        }
+        @if (_busy)
+        {
+            <div class="bubble bubble-model">Thinking…</div>
+        }
+    </div>
+
+    <div class="actions-row" style="margin-top:0.85rem">
+        <input type="text" style="flex:1;min-width:200px" @bind="_input" @onkeydown="HandleKeyDown" placeholder="Type a customer message..." />
+        <button class="btn btn-primary" disabled="@(_busy || string.IsNullOrWhiteSpace(_input))" @onclick="SendAsync">Send</button>
+    </div>
+</div>
+
+@code {
+    [Parameter] public string Slug { get; set; } = string.Empty;
+
+    private sealed record ChatItem(bool IsUser, string Text, IReadOnlyList<string> Tools, string? CheckoutUrl, string? PaymentProvider);
+
+    private readonly List<ChatItem> _messages = [];
+    private Guid? _conversationId;
+    private string _customerName = string.Empty;
+    private string _customerEmail = string.Empty;
+    private string _input = string.Empty;
+    private string? _error;
+    private bool _busy;
+
+    private void ResetChat()
+    {
+        _conversationId = null;
+        _messages.Clear();
+        _error = null;
+    }
+
+    private async Task HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !_busy && !string.IsNullOrWhiteSpace(_input))
+            await SendAsync();
+    }
+
+    private async Task SendAsync()
+    {
+        var text = _input.Trim();
+        if (string.IsNullOrWhiteSpace(text)) return;
+
+        _input = string.Empty;
+        _error = null;
+        _busy = true;
+        _messages.Add(new ChatItem(true, text, [], null, null));
+
+        try
+        {
+            var res = await AgentChatService.ChatAsync(Slug, new AgentChatRequest(
+                text,
+                _conversationId,
+                string.IsNullOrWhiteSpace(_customerName) ? null : _customerName,
+                string.IsNullOrWhiteSpace(_customerEmail) ? null : _customerEmail),
+                CancellationToken.None);
+
+            if (res.IsSuccess)
+            {
+                _conversationId = res.Value!.ConversationId;
+                _messages.Add(new ChatItem(
+                    false,
+                    res.Value.Reply,
+                    res.Value.ToolsExecuted,
+                    res.Value.CheckoutUrl,
+                    res.Value.PaymentProvider));
+            }
+            else
+            {
+                _error = res.Error;
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

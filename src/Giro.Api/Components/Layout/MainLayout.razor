@@ -1,0 +1,65 @@
+@inherits LayoutComponentBase
+@inject PortalAuthService PortalAuth
+
+<div class="portal-shell">
+    <aside class="sidebar">
+        <div class="brand">
+            <span class="brand-mark">G</span>
+            <span>Giro Portal</span>
+        </div>
+
+        <nav class="nav-section">
+            <div class="nav-label">Workspace</div>
+            <NavLink class="nav-link" href="/" Match="NavLinkMatch.All">Dashboard</NavLink>
+            <NavLink class="nav-link" href="/enterprises">Enterprises &amp; Invites</NavLink>
+        </nav>
+
+        <nav class="nav-section">
+            <div class="nav-label">Developer</div>
+            <a class="nav-link" href="/scalar/v1" target="_blank" rel="noopener">API Docs (Scalar)</a>
+            <a class="nav-link" href="/health" target="_blank" rel="noopener">Health Check</a>
+            <a class="nav-link" href="/api" target="_blank" rel="noopener">API Info (JSON)</a>
+        </nav>
+
+        <div class="sidebar-footer">
+            @if (_session is { IsAuthenticated: true })
+            {
+                <div class="user-chip">@(_session.FullName ?? _session.Email)</div>
+                <div class="user-sub">
+                    @_session.Email
+                    @if (_session.IsPlatformAdmin)
+                    {
+                        <span class="badge badge-primary">Admin</span>
+                    }
+                </div>
+                <a class="btn btn-secondary btn-sm" style="width:100%" href="/auth/logout" data-enhance-nav="false">Sign Out</a>
+            }
+            else if (_session is { OidcConfigured: true })
+            {
+                <div class="user-sub">Sign in with Auth0 / Google</div>
+                <a class="btn btn-primary btn-sm" style="width:100%" href="/auth/login" data-enhance-nav="false">Sign In</a>
+            }
+            else if (_session is { AuthEnabled: true })
+            {
+                <div class="user-sub">Browser login not configured yet (set Auth0 ClientId &amp; ClientSecret).</div>
+            }
+            else
+            {
+                <div class="user-sub">Dev mode (Auth0 disabled)</div>
+            }
+        </div>
+    </aside>
+
+    <main class="main-area">
+        @Body
+    </main>
+</div>
+
+@code {
+    private PortalSessionInfo? _session;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _session = await PortalAuth.GetSessionAsync();
+    }
+}

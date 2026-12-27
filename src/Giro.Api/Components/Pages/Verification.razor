@@ -1,0 +1,189 @@
+@page "/enterprises/{Slug}/verification"
+@inject PortalAuthService PortalAuth
+@inject IdentityAndMembershipService IdentityService
+
+<div class="page-header">
+    <div>
+        <h1>Enterprise Verification</h1>
+        <p class="subtitle">Enterprise: <span class="mono">@Slug</span> — legal documents required for live production payments.</p>
+    </div>
+</div>
+
+<EnterpriseSubnav Slug="@Slug" />
+
+@if (!string.IsNullOrEmpty(_message))
+{
+    <div class="alert @(_isError ? "alert-danger" : "alert-success")">@_message</div>
+}
+
+@if (!_allowed)
+{
+    <div class="alert alert-warning">You need <strong>VerificationSubmit</strong> permission to view or submit documents.</div>
+}
+else
+{
+    <div class="card">
+        <h2>Submit Verification Document</h2>
+        <div class="form-grid">
+            <div class="field">
+                <label>Document Type</label>
+                <input type="text" @bind="_docType" placeholder="EIN / CNPJ / BusinessLicense" />
+            </div>
+            <div class="field">
+                <label>Masked Document Number</label>
+                <input type="text" @bind="_docNumberMasked" placeholder="**-***1234" />
+            </div>
+            <div class="field full">
+                <label>Document File URL (private storage link)</label>
+                <input type="url" @bind="_docUrl" placeholder="https://storage.example/docs/license.pdf" />
+            </div>
+        </div>
+        <div class="actions-row">
+            <button class="btn btn-primary" disabled="@(_busy || _session?.IsAuthenticated != true)" @onclick="SubmitAsync">
+                Submit for Review
+            </button>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>Submissions (@_items.Count)</h2>
+        @if (_items.Count == 0)
+        {
+            <p class="subtitle">No documents submitted yet.</p>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>Type</th><th>Number</th><th>File</th><th>Status</th><th>Reason</th><th>Action</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var v in _items)
+                        {
+                            <tr>
+                                <td><strong>@v.DocumentType</strong></td>
+                                <td class="mono">@v.DocumentNumberMasked</td>
+                                <td><a href="@v.DocumentFileUrl" target="_blank" rel="noopener">Open</a></td>
+                                <td>
+                                    <span class="badge @(v.Status == VerificationStatus.Approved ? "badge-success" : v.Status == VerificationStatus.Rejected ? "badge-danger" : "badge-warning")">
+                                        @v.Status
+                                    </span>
+                                </td>
+                                <td>@(v.RejectionReason ?? "—")</td>
+                                <td>
+                                    @if (_session?.IsPlatformAdmin == true && v.Status == VerificationStatus.Pending)
+                                    {
+                                        <div class="actions-row" style="margin-top:0">
+                                            <button class="btn btn-success btn-sm" disabled="@_busy" @onclick="() => ReviewAsync(v.Id, true)">Approve</button>
+                                            <button class="btn btn-danger btn-sm" disabled="@_busy" @onclick="() => ReviewAsync(v.Id, false)">Reject</button>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <span class="subtitle">—</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (_session?.IsPlatformAdmin == true)
+            {
+                <div class="field" style="margin-top:0.85rem;max-width:460px">
+                    <label>Rejection Reason (used when clicking Reject)</label>
+                    <input type="text" @bind="_rejectionReason" placeholder="Document expired or unreadable" />
+                </div>
+            }
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public string Slug { get; set; } = string.Empty;
+
+    private PortalSessionInfo? _session;
+    private bool _allowed;
+    private bool _busy;
+    private string? _message;
+    private bool _isError;
+    private IReadOnlyList<EnterpriseVerificationDto> _items = [];
+
+    private string _docType = "EIN";
+    private string _docNumberMasked = string.Empty;
+    private string _docUrl = string.Empty;
+    private string _rejectionReason = "Document could not be verified.";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _session = await PortalAuth.GetSessionAsync();
+        _allowed = await PortalAuth.CanAccessAsync(_session, Slug, EnterprisePermission.VerificationSubmit);
+        if (_allowed) await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var res = await IdentityService.ListVerificationsAsync(Slug, CancellationToken.None);
+        _items = res.Value ?? [];
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (_session?.SubjectId is null) return;
+        _busy = true;
+        _message = null;
+        try
+        {
+            var res = await IdentityService.SubmitVerificationAsync(
+                _session.SubjectId, Slug,
+                new SubmitVerificationRequest(_docType, _docNumberMasked, _docUrl),
+                CancellationToken.None);
+
+            _isError = res.IsFailure;
+            _message = res.IsSuccess ? "Document submitted for review." : res.Error;
+            if (res.IsSuccess)
+            {
+                _docNumberMasked = string.Empty;
+                _docUrl = string.Empty;
+                await LoadAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _isError = true;
+            _message = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ReviewAsync(Guid verificationId, bool approve)
+    {
+        if (_session?.SubjectId is null) return;
+        _busy = true;
+        _message = null;
+        try
+        {
+            var res = await IdentityService.ReviewVerificationAsync(
+                _session.SubjectId, verificationId,
+                new ReviewVerificationRequest(approve, approve ? null : _rejectionReason),
+                CancellationToken.None);
+
+            _isError = res.IsFailure;
+            _message = res.IsSuccess ? $"Verification marked {res.Value!.Status}." : res.Error;
+            if (res.IsSuccess) await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _isError = true;
+            _message = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

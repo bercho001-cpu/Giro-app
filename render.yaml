@@ -31,5 +31,9 @@ services:
         sync: false
       - key: Auth0__Audience
         sync: false
+      - key: Auth0__ClientId
+        sync: false
+      - key: Auth0__ClientSecret
+        sync: false
       - key: Verification__RequireForProduction
         value: "false"

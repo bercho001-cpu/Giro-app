@@ -1,13 +1,20 @@
 using System.Security.Claims;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
+using Giro.Api.Components;
 using Giro.Api.Endpoints;
 using Giro.Api.Middleware;
+using Giro.Api.Security;
 using Giro.Application;
 using Giro.Infrastructure;
 using Giro.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Scalar.AspNetCore;
 
@@ -28,13 +35,29 @@ builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks();
+builder.Services.AddRazorComponents()
+    .AddInteractiveServerComponents();
+builder.Services.AddScoped<PortalAuthService>();
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 
 var authEnabled = builder.Configuration.GetValue("Auth:Enabled", false);
+var auth0Domain = builder.Configuration["Auth0:Domain"];
+var auth0Audience = builder.Configuration["Auth0:Audience"];
+var auth0ClientId = builder.Configuration["Auth0:ClientId"];
+var auth0ClientSecret = builder.Configuration["Auth0:ClientSecret"];
+var oidcEnabled = authEnabled
+    && !string.IsNullOrWhiteSpace(auth0Domain)
+    && !string.IsNullOrWhiteSpace(auth0ClientId)
+    && !string.IsNullOrWhiteSpace(auth0ClientSecret);
+
 if (authEnabled)
 {
-    var auth0Domain = builder.Configuration["Auth0:Domain"];
-    var auth0Audience = builder.Configuration["Auth0:Audience"];
-
     if (string.IsNullOrWhiteSpace(auth0Domain) || string.IsNullOrWhiteSpace(auth0Audience))
         throw new InvalidOperationException("Auth:Enabled is true, so Auth0:Domain and Auth0:Audience must be configured.");
 
@@ -43,22 +66,95 @@ if (authEnabled)
         ? $"{normalizedDomain}/"
         : $"https://{normalizedDomain}/";
 
-    builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-        .AddJwtBearer(options =>
+    var defaultScheme = oidcEnabled ? "SmartAuth" : JwtBearerDefaults.AuthenticationScheme;
+    var authBuilder = builder.Services.AddAuthentication(options =>
+    {
+        options.DefaultScheme = defaultScheme;
+        options.DefaultChallengeScheme = oidcEnabled
+            ? OpenIdConnectDefaults.AuthenticationScheme
+            : JwtBearerDefaults.AuthenticationScheme;
+    });
+
+    if (oidcEnabled)
+    {
+        authBuilder.AddPolicyScheme("SmartAuth", "Bearer JWT or Auth0 Cookie", options =>
         {
-            options.Authority = authority;
-            options.Audience = auth0Audience.Trim();
-            options.TokenValidationParameters = new TokenValidationParameters
+            options.ForwardDefaultSelector = context =>
             {
-                ValidateIssuer = true,
-                ValidIssuer = authority,
-                ValidateAudience = true,
-                ValidAudience = auth0Audience.Trim(),
-                ValidateLifetime = true,
-                NameClaimType = ClaimTypes.NameIdentifier
+                var authHeader = context.Request.Headers.Authorization.ToString();
+                return authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+                    ? JwtBearerDefaults.AuthenticationScheme
+                    : CookieAuthenticationDefaults.AuthenticationScheme;
             };
         });
+
+        authBuilder.AddCookie(CookieAuthenticationDefaults.AuthenticationScheme, options =>
+        {
+            options.Cookie.Name = "giro.portal";
+            options.Cookie.HttpOnly = true;
+            options.Cookie.SameSite = SameSiteMode.Lax;
+            options.ExpireTimeSpan = TimeSpan.FromHours(8);
+            options.SlidingExpiration = true;
+            options.Events.OnRedirectToLogin = context =>
+            {
+                if (context.Request.Path.StartsWithSegments("/api"))
+                {
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    return Task.CompletedTask;
+                }
+                context.Response.Redirect("/auth/login");
+                return Task.CompletedTask;
+            };
+        });
+
+        authBuilder.AddOpenIdConnect(OpenIdConnectDefaults.AuthenticationScheme, options =>
+        {
+            options.Authority = authority;
+            options.ClientId = auth0ClientId!.Trim();
+            options.ClientSecret = auth0ClientSecret!.Trim();
+            options.ResponseType = OpenIdConnectResponseType.Code;
+            options.CallbackPath = "/signin-oidc";
+            options.SaveTokens = false;
+            options.GetClaimsFromUserInfoEndpoint = true;
+            options.Scope.Clear();
+            options.Scope.Add("openid");
+            options.Scope.Add("profile");
+            options.Scope.Add("email");
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                NameClaimType = ClaimTypes.NameIdentifier
+            };
+            options.Events = new OpenIdConnectEvents
+            {
+                OnRedirectToIdentityProviderForSignOut = context =>
+                {
+                    var returnTo = $"{context.Request.Scheme}://{context.Request.Host}/";
+                    var logoutUri = $"{authority}v2/logout?client_id={Uri.EscapeDataString(auth0ClientId!.Trim())}&returnTo={Uri.EscapeDataString(returnTo)}";
+                    context.Response.Redirect(logoutUri);
+                    context.HandleResponse();
+                    return Task.CompletedTask;
+                }
+            };
+        });
+    }
+
+    authBuilder.AddJwtBearer(JwtBearerDefaults.AuthenticationScheme, options =>
+    {
+        options.Authority = authority;
+        options.Audience = auth0Audience!.Trim();
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = authority,
+            ValidateAudience = true,
+            ValidAudience = auth0Audience!.Trim(),
+            ValidateLifetime = true,
+            NameClaimType = ClaimTypes.NameIdentifier
+        };
+    });
+
     builder.Services.AddAuthorization();
+    builder.Services.AddCascadingAuthenticationState();
 }
 
 var agentChatPermitLimit = builder.Configuration.GetValue("RateLimiting:AgentChatPermitLimit", 20);
@@ -86,13 +182,16 @@ builder.Services.AddInfrastructure(builder.Configuration);
 
 var app = builder.Build();
 
+app.UseForwardedHeaders();
 app.UseExceptionHandler();
+app.UseStaticFiles();
 app.UseRateLimiter();
 if (authEnabled)
 {
     app.UseAuthentication();
     app.UseAuthorization();
 }
+app.UseAntiforgery();
 
 var enableApiDocs = app.Environment.IsDevelopment()
     || app.Configuration.GetValue<bool>("Features:EnableApiDocs");
@@ -116,13 +215,28 @@ if (autoEnsureDatabase)
 }
 
 app.MapHealthChecks("/health");
-app.MapGet("/", () => Results.Ok(new
+app.MapGet("/api", () => Results.Ok(new
 {
     service = "Giro API",
     description = "Event-driven multi-enterprise AI sales & booking representative powered by Gemini AI Studio",
+    portal = "/",
     docs = "/scalar/v1",
     health = "/health"
 }));
+
+if (oidcEnabled)
+{
+    app.MapGet("/auth/login", (string? returnUrl) =>
+        Results.Challenge(
+            new AuthenticationProperties { RedirectUri = string.IsNullOrWhiteSpace(returnUrl) ? "/" : returnUrl },
+            [OpenIdConnectDefaults.AuthenticationScheme]));
+
+    app.MapGet("/auth/logout", async (HttpContext http) =>
+    {
+        await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        await http.SignOutAsync(OpenIdConnectDefaults.AuthenticationScheme);
+    });
+}
 
 app.MapEnterpriseEndpoints();
 app.MapIdentityEndpoints();
@@ -130,6 +244,9 @@ app.MapOfferingEndpoints();
 app.MapAgentChatEndpoints();
 app.MapOrderEndpoints();
 app.MapPaymentWebhookEndpoints();
+
+app.MapRazorComponents<App>()
+    .AddInteractiveServerRenderMode();
 
 app.Run();
 
